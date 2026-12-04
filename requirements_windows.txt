@@ -2,4 +2,3 @@ pikepdf>=10
 PyMuPDF
 Pillow
 python-pptx
-psutil
