@@ -1,0 +1,78 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Create Windows x64 executable
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          python -m pip install -r requirements-windows.txt pyinstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check Python source
+        run: |
+          python -m py_compile pdf_zu_powerpoint_windows.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check required imports
+        run: |
+          python -c "import tkinter; import pikepdf; import pymupdf; from PIL import Image; from pptx import Presentation; print('Imports successful')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Windows executable
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --name "PDF zu PowerPoint" --collect-all pikepdf --collect-all pymupdf --collect-all pptx --collect-all PIL pdf_zu_powerpoint_windows.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Prepare download files
+        run: |
+          New-Item -ItemType Directory -Path package -Force | Out-Null
+
+          Copy-Item "dist/PDF zu PowerPoint.exe" "package/"
+
+          if (Test-Path "README.md") {
+            Copy-Item "README.md" "package/"
+          }
+
+          python -m pip freeze | Out-File -Encoding utf8 "package/build-dependencies.txt"
+
+          "Commit: $env:GITHUB_SHA" | Out-File -Encoding utf8 "package/build-info.txt"
+          "Runner: $env:RUNNER_OS / $env:RUNNER_ARCH" | Add-Content -Encoding utf8 "package/build-info.txt"
+
+          $hash = (Get-FileHash "package/PDF zu PowerPoint.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  PDF zu PowerPoint.exe" | Out-File -Encoding ascii "package/SHA256SUMS.txt"
+
+      - name: Upload Windows application
+        uses: actions/upload-artifact@v7
+        with:
+          name: PDF-zu-PowerPoint-Windows-x64
+          path: package/
+          if-no-files-found: error
+          retention-days: 14
