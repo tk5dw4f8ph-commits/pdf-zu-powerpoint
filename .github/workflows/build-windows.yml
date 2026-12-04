@@ -1,4 +1,4 @@
-name: Build Windows EXE
+name: Windows-App erstellen
 
 on:
   workflow_dispatch:
@@ -8,27 +8,47 @@ permissions:
 
 jobs:
   build-windows:
-    name: Create Windows x64 executable
-    runs-on: windows-latest
+    name: Windows-EXE bauen
+    runs-on: windows-2022
     timeout-minutes: 30
 
     defaults:
       run:
         shell: pwsh
 
+    env:
+      PYTHONUTF8: "1"
+      APP_SOURCE: "pdf_zu_powerpoint_windows.py"
+      APP_NAME: "PDF-zu-PowerPoint"
+
     steps:
-      - name: Download repository
-        uses: actions/checkout@v6
+      - name: Repository herunterladen
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - name: Python 3.12 installieren
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           architecture: "x64"
 
-      - name: Install dependencies
+      - name: Erforderliche Dateien pruefen
+        run: |
+          if (-not (Test-Path -LiteralPath $env:APP_SOURCE -PathType Leaf)) {
+            throw "Python-Datei fehlt: $env:APP_SOURCE. Bitte im Hauptverzeichnis ablegen."
+          }
+
+          if (-not (Test-Path -LiteralPath "requirements-windows.txt" -PathType Leaf)) {
+            throw "requirements-windows.txt fehlt im Hauptverzeichnis."
+          }
+
+          python --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          Write-Host "Quelldatei: $env:APP_SOURCE"
+
+      - name: Bibliotheken und PyInstaller installieren
         run: |
           python -m pip install --upgrade pip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -36,43 +56,101 @@ jobs:
           python -m pip install -r requirements-windows.txt pyinstaller
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Check Python source
-        run: |
-          python -m py_compile pdf_zu_powerpoint_windows.py
+          python -m pip check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Check required imports
+      - name: Python-Syntax pruefen
         run: |
-          python -c "import tkinter; import pikepdf; import pymupdf; from PIL import Image; from pptx import Presentation; print('Imports successful')"
+          python -m py_compile "$env:APP_SOURCE"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build Windows executable
+      - name: Bibliotheken und Tkinter pruefen
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --noupx --name "PDF zu PowerPoint" --collect-all pikepdf --collect-all pymupdf --collect-all pptx --collect-all PIL pdf_zu_powerpoint_windows.py
+          @'
+          import tkinter as tk
+          import pikepdf
+          import pymupdf
+          from PIL import Image
+          from pptx import Presentation
+
+          root = tk.Tk()
+          root.withdraw()
+          root.update_idletasks()
+          root.destroy()
+
+          print("Bibliotheken und Tkinter erfolgreich geladen.")
+          '@ | python -
+
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Prepare download files
+      - name: Windows-EXE mit PyInstaller erstellen
         run: |
-          New-Item -ItemType Directory -Path package -Force | Out-Null
+          $buildArguments = @(
+            "--noconfirm"
+            "--clean"
+            "--onefile"
+            "--windowed"
+            "--noupx"
+            "--name"
+            $env:APP_NAME
+            "--collect-all"
+            "pikepdf"
+            "--collect-all"
+            "pymupdf"
+            "--collect-all"
+            "pptx"
+            "--collect-all"
+            "PIL"
+            $env:APP_SOURCE
+          )
 
-          Copy-Item "dist/PDF zu PowerPoint.exe" "package/"
+          python -m PyInstaller @buildArguments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          if (Test-Path "README.md") {
-            Copy-Item "README.md" "package/"
+      - name: Download-Paket vorbereiten
+        run: |
+          $exePath = Join-Path "dist" "$env:APP_NAME.exe"
+
+          if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+            throw "Die erwartete EXE wurde nicht erstellt: $exePath"
+          }
+
+          New-Item -ItemType Directory -Path "package" -Force | Out-Null
+          Copy-Item -LiteralPath $exePath -Destination "package/"
+
+          if (Test-Path -LiteralPath "README.md" -PathType Leaf) {
+            Copy-Item -LiteralPath "README.md" -Destination "package/"
           }
 
           python -m pip freeze | Out-File -Encoding utf8 "package/build-dependencies.txt"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-          "Commit: $env:GITHUB_SHA" | Out-File -Encoding utf8 "package/build-info.txt"
-          "Runner: $env:RUNNER_OS / $env:RUNNER_ARCH" | Add-Content -Encoding utf8 "package/build-info.txt"
+          @(
+            "Commit: $env:GITHUB_SHA"
+            "Build: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+            "System: Windows x64"
+          ) | Out-File -Encoding utf8 "package/build-info.txt"
 
-          $hash = (Get-FileHash "package/PDF zu PowerPoint.exe" -Algorithm SHA256).Hash.ToLower()
-          "$hash  PDF zu PowerPoint.exe" | Out-File -Encoding ascii "package/SHA256SUMS.txt"
+          $hash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLower()
+          "$hash  $env:APP_NAME.exe" |
+            Out-File -Encoding ascii "package/SHA256SUMS.txt"
 
-      - name: Upload Windows application
+      - name: Windows-App zum Download bereitstellen
         uses: actions/upload-artifact@v7
         with:
           name: PDF-zu-PowerPoint-Windows-x64
           path: package/
           if-no-files-found: error
           retention-days: 14
+
+      - name: PyInstaller-Diagnose hochladen
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Windows-Build-Diagnose
+          path: |
+            build/**/*.txt
+            build/**/*.html
+            *.spec
+          if-no-files-found: ignore
+          retention-days: 7
