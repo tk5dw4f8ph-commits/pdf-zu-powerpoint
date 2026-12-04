@@ -1,5 +1,5 @@
-pymupdf
+pikepdf>=10
+PyMuPDF
 Pillow
 python-pptx
-pikepdf
-pyinstaller
+psutil
