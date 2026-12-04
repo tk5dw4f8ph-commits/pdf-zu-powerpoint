@@ -1,1 +1,5 @@
-
+pymupdf
+Pillow
+python-pptx
+pikepdf
+pyinstaller
