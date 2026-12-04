@@ -21,10 +21,10 @@ jobs:
           python-version: "3.12"
           architecture: "x64"
 
-      - name: Pakete installieren
+      - name: Pakete aus requirements.txt installieren
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pymupdf python-pptx pillow pyinstaller
+          python -m pip install -r requirements.txt
 
       - name: Windows EXE erstellen
         run: >
